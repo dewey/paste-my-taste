@@ -1,7 +1,6 @@
-version: "3"
 services:
   app:
-    image: tehwey/paste-my-taste:latest
+    image: ghcr.io/dewey/paste-my-taste:latest
     ports:
       - "8080:8080"
     environment:
@@ -9,4 +8,5 @@ services:
       - STORAGE_BACKEND=persistent
       - STORAGE_PATH=/pmt-data
     volumes:
-     - /home/dewey/services/pmt/pmt-data:/pmt-data
+      # The image runs as distroless's nonroot user (uid 65532), which needs to own this directory.
+      - ./pmt-data:/pmt-data

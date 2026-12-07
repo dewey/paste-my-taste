@@ -3,7 +3,7 @@ package store
 import (
 	"fmt"
 
-	"github.com/peterbourgon/diskv"
+	"github.com/peterbourgon/diskv/v3"
 )
 
 // DiskRepo holds a representation of a persistent store backend

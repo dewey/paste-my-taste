@@ -1,42 +1,14 @@
-FROM golang:1.20-alpine as builder
+# Build on the runner's native platform and cross-compile, so multi-arch
+# builds don't need emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /paste-my-taste .
 
-RUN apk add --no-cache \
-    # Important: required for go-sqlite3
-    gcc \
-    # Required for Alpine
-    musl-dev \
-    git \
-    bash
-
-ENV GO111MODULE=on
-ENV CGO_ENABLED=1
-ENV GOGC=off
-
-# Add our code
-ADD ./ $GOPATH/src/github.com/dewey/paste-my-taste
-ADD /web/dist /web/dist
-
-# build
-WORKDIR $GOPATH/src/github.com/dewey/paste-my-taste
-RUN cd $GOPATH/src/github.com/dewey/paste-my-taste && go build -mod=vendor -v -o /paste-my-taste .
-
-# multistage
-FROM alpine:latest
-
-# https://stackoverflow.com/questions/33353532/does-alpine-linux-handle-certs-differently-than-busybox#33353762
-RUN apk --update upgrade && \
-    apk add curl ca-certificates && \
-    update-ca-certificates && \
-    rm -rf /var/cache/apk/*
-
-COPY --from=builder /paste-my-taste /usr/bin/paste-my-taste
-COPY --from=builder /web/dist /web/dist
-
-# Run the image as a non-root user
-RUN adduser -D pmt
-RUN chmod 0755 /usr/bin/paste-my-taste
-
-USER pmt
-
-# Run the app. CMD is required to run on Heroku
-CMD paste-my-taste 
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /paste-my-taste /paste-my-taste
+EXPOSE 8080
+ENTRYPOINT ["/paste-my-taste"]

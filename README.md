@@ -36,19 +36,22 @@ there are additional options you can set.
 
 **Persistent**
 
-- `STORAGE_PATH`: Set the storage location of the cache on disk. (Default: `./pmt-data`)
+- `STORAGE_PATH`: Set the storage location of the cache on disk. (Default: `/pmt-data`)
 
 
 
 ### Running in development
 
-In the root directory of the project:
+It's a single Go binary with the page embedded, there's no frontend build. In the root directory of the project:
 
 ```
-NODE_OPTIONS=--openssl-legacy-provider npm --prefix web/ run build && PORT=9999 go run pmt.go
+go run .
 ```
-
 
 ### Run with Docker
 
-You can change all these options in the included docker-compose files and use `docker-compose -f docker-compose.yml up -d` to run the project.
+`docker compose up -d` runs the published image from `ghcr.io/dewey/paste-my-taste` with the options in `docker-compose.yml`.
+
+### Deployment
+
+Every push to `master` is tested, built into `ghcr.io/dewey/paste-my-taste` and deployed to the `pastemytaste.site` Dokku app by GitHub Actions (`.github/workflows/ci.yml`).

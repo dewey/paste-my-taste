@@ -2,10 +2,8 @@ package api
 
 import (
 	"errors"
-	"fmt"
+	"log/slog"
 	"time"
-
-	"github.com/go-kit/kit/log"
 
 	"github.com/dewey/paste-my-taste/client/listenbrainz"
 	"github.com/prometheus/client_golang/prometheus"
@@ -15,21 +13,15 @@ import (
 	"github.com/dewey/paste-my-taste/store"
 )
 
-// Service provides access to the functions by the public API
-type Service interface {
-	// ServeFeed serves a feed based on the plugin and format
-	GenerateTaste(username string, rng string, limit int) ([]listenbrainz.TopArtist, error)
-}
-
 type service struct {
-	l                 log.Logger
+	l                 *slog.Logger
 	cfg               config.Config
 	storageRepository store.StorageRepository
 	client            *listenbrainz.Client
 }
 
 // NewService initializes a new generation service
-func NewService(l log.Logger, cfg config.Config, c *listenbrainz.Client, sr store.StorageRepository) *service {
+func NewService(l *slog.Logger, cfg config.Config, c *listenbrainz.Client, sr store.StorageRepository) *service {
 	return &service{
 		l:                 l,
 		cfg:               cfg,
@@ -108,7 +100,7 @@ func (s *service) GenerateTaste(username string, rng string, limit int) ([]liste
 	start := time.Now()
 	tal, err := s.client.GetTopArtists(username, rng, limit)
 	if err != nil {
-		s.l.Log("err", err)
+		s.l.Error("failed to get top artists", "err", err, "username", username)
 		if errors.Is(err, listenbrainz.ErrUserNotFound) || errors.Is(err, listenbrainz.ErrNoStatistics) {
 			return nil, err
 		}
@@ -141,13 +133,13 @@ func (s *service) GenerateTaste(username string, rng string, limit int) ([]liste
 		fetchDurationHistogram.WithLabelValues(rng, "get_genres").Observe(time.Since(tagStart).Seconds())
 		if err != nil {
 			// Genres are optional, we still return the artists without them
-			s.l.Log("err", err)
+			s.l.Error("failed to get genres", "err", err)
 		}
 		for mbid, g := range fetched {
 			genres[mbid] = g
 			// We store the newly fetched information in our storage backend so we don't have to fetch it again for the next user
 			if err := s.storageRepository.Save(genreCacheKey(mbid), g); err != nil {
-				s.l.Log("msg", fmt.Sprintf("failed to save artist key: %s,", err), "backend", s.cfg.StorageBackend)
+				s.l.Error("failed to save artist key", "err", err, "backend", s.cfg.StorageBackend)
 			}
 		}
 	}

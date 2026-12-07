@@ -1,93 +1,143 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/dewey/paste-my-taste/client/listenbrainz"
-	"github.com/go-chi/chi"
-	"github.com/go-chi/cors"
-	"github.com/go-chi/render"
+	"github.com/dewey/paste-my-taste/web"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// NewHandler initializes a new router
-func NewHandler(s service) *chi.Mux {
-	r := chi.NewRouter()
-
-	cors := cors.New(cors.Options{
-		// AllowedOrigins: []string{"https://foo.com"}, // Use this to allow specific origin hosts
-		AllowedOrigins: []string{"*"},
-		// AllowOriginFunc:  func(r *http.Request, origin string) bool { return true },
-		AllowedMethods:   []string{"GET", "POST", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
-		ExposedHeaders:   []string{"Link"},
-		AllowCredentials: true,
-		MaxAge:           300, // Maximum value not ignored by any of major browsers
-	})
-	r.Use(cors.Handler)
-
-	// Public routes
-	r.Group(func(r chi.Router) {
-		r.Get("/listenbrainz/{username}", promhttp.InstrumentHandlerCounter(
-			promauto.NewCounterVec(
-				prometheus.CounterOpts{
-					Namespace: "pmt",
-					Subsystem: "api_listenbrainz",
-					Name:      "username_reqs_total",
-					Help:      "Total number of requests by HTTP code",
-				},
-				[]string{"code", "method"},
-			),
-			getTaste(s),
-		))
-	})
-
-	return r
+// periods are the statistics ranges ListenBrainz supports, in the order they're offered
+var periods = []struct{ Value, Label string }{
+	{"this_week", "This week"},
+	{"week", "Last week"},
+	{"this_month", "This month"},
+	{"month", "Last month"},
+	{"quarter", "Last quarter"},
+	{"half_yearly", "Last half year"},
+	{"this_year", "This year"},
+	{"year", "Last year"},
+	{"all_time", "All time"},
 }
 
-// ranges are the statistics ranges ListenBrainz supports
-var ranges = map[string]bool{
-	"this_week": true, "this_month": true, "this_year": true,
-	"week": true, "month": true, "quarter": true, "half_yearly": true, "year": true, "all_time": true,
+var limits = []int{10, 15, 20, 25}
+
+var indexTmpl = template.Must(template.New("index").Parse(web.IndexHTML))
+
+// NewHandler returns the handler for the whole site
+func NewHandler(s *service) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.Handler())
+	mux.Handle("GET /", http.FileServerFS(web.Public))
+	mux.HandleFunc("GET /{$}", index(s))
+	mux.Handle("GET /api/listenbrainz/{username}", promhttp.InstrumentHandlerCounter(
+		promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: "pmt",
+				Subsystem: "api_listenbrainz",
+				Name:      "username_reqs_total",
+				Help:      "Total number of requests by HTTP code",
+			},
+			[]string{"code", "method"},
+		),
+		getTaste(s),
+	))
+	return mux
 }
 
-// getTaste returns the generated taste from ListenBrainz for a user
-func getTaste(s service) http.HandlerFunc {
+// options reads the period and number of artists from the query, with defaults for missing ones
+func options(q url.Values) (period string, limit int, err error) {
+	period = q.Get("period")
+	if period == "" {
+		period = "this_month"
+	}
+	valid := false
+	for _, p := range periods {
+		valid = valid || p.Value == period
+	}
+	if !valid {
+		return "", 0, errors.New("unsupported period")
+	}
+	limit = 15
+	if q.Get("limit") != "" {
+		if limit, err = strconv.Atoi(q.Get("limit")); err != nil {
+			return "", 0, errors.New("limit has to be an integer")
+		}
+	}
+	return period, limit, nil
+}
+
+// joinList joins items as "a, b and c."
+func joinList(items []string) string {
+	if len(items) < 3 {
+		return strings.Join(items, " and ")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1] + "."
+}
+
+// index renders the page, and the taste of the user when the form was submitted
+func index(s *service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var username, period string
-		var limit int
-		username = chi.URLParam(r, "username")
-		if username == "" {
-			http.Error(w, "username not allowed to be empty", http.StatusBadRequest)
-			return
-		}
 		q := r.URL.Query()
-		if q.Get("period") != "" {
-			period = q.Get("period")
-		} else {
-			period = "this_month"
+		data := struct {
+			Username, Period, Error, Genres, Artists string
+			Limit                                    int
+			Links                                    bool
+			Periods                                  any
+			Limits                                   []int
+		}{
+			Username: strings.TrimSpace(q.Get("username")),
+			Links:    q.Get("links") != "",
+			Periods:  periods,
+			Limits:   limits,
 		}
-		if !ranges[period] {
-			http.Error(w, "unsupported period", http.StatusBadRequest)
+		period, limit, err := options(q)
+		data.Period, data.Limit = period, limit
+		if err != nil {
+			data.Error = err.Error()
+		} else if data.Username != "" {
+			al, err := s.GenerateTaste(data.Username, period, limit)
+			if err != nil {
+				data.Error = err.Error()
+			}
+			var artists, genres []string
+			for _, a := range al {
+				if data.Links && a.URL != "" {
+					artists = append(artists, "["+a.Name+"]("+a.URL+")")
+				} else {
+					artists = append(artists, a.Name)
+				}
+				if a.Genre != "" {
+					genres = append(genres, a.Genre)
+				}
+			}
+			data.Artists, data.Genres = joinList(artists), strings.Join(genres, ", ")
+		}
+		if err := indexTmpl.Execute(w, data); err != nil {
+			s.l.Error("failed to render page", "err", err)
+		}
+	}
+}
+
+// getTaste returns the generated taste from ListenBrainz for a user as JSON
+func getTaste(s *service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		period, limit, err := options(r.URL.Query())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-
-		if q.Get("limit") != "" {
-			l, err := strconv.Atoi(q.Get("limit"))
-			if err != nil {
-				http.Error(w, "limit has to be an integer", http.StatusInternalServerError)
-				return
-			}
-			limit = l
-		} else {
-			limit = 15
-		}
-
-		al, err := s.GenerateTaste(username, period, limit)
+		al, err := s.GenerateTaste(r.PathValue("username"), period, limit)
 		if errors.Is(err, listenbrainz.ErrUserNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -96,6 +146,7 @@ func getTaste(s service) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		render.JSON(w, r, al)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(al)
 	}
 }

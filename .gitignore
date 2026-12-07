@@ -1,1 +1,6 @@
-paste-my-taste
+/paste-my-taste
+/pmt-data
+/dist
+/node_modules
+.idea
+.DS_Store
