@@ -1,9 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
+	"github.com/dewey/paste-my-taste/client/listenbrainz"
 	"github.com/go-chi/chi"
 	"github.com/go-chi/cors"
 	"github.com/go-chi/render"
@@ -30,25 +32,31 @@ func NewHandler(s service) *chi.Mux {
 
 	// Public routes
 	r.Group(func(r chi.Router) {
-		r.Get("/lastfm/{username}", promhttp.InstrumentHandlerCounter(
+		r.Get("/listenbrainz/{username}", promhttp.InstrumentHandlerCounter(
 			promauto.NewCounterVec(
 				prometheus.CounterOpts{
 					Namespace: "pmt",
-					Subsystem: "api_lastfm",
+					Subsystem: "api_listenbrainz",
 					Name:      "username_reqs_total",
 					Help:      "Total number of requests by HTTP code",
 				},
 				[]string{"code", "method"},
 			),
-			getLFMTaste(s),
+			getTaste(s),
 		))
 	})
 
 	return r
 }
 
-// getLFMTaste returns the generated taste from Last.FM for a user
-func getLFMTaste(s service) http.HandlerFunc {
+// ranges are the statistics ranges ListenBrainz supports
+var ranges = map[string]bool{
+	"this_week": true, "this_month": true, "this_year": true,
+	"week": true, "month": true, "quarter": true, "half_yearly": true, "year": true, "all_time": true,
+}
+
+// getTaste returns the generated taste from ListenBrainz for a user
+func getTaste(s service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var username, period string
 		var limit int
@@ -61,7 +69,11 @@ func getLFMTaste(s service) http.HandlerFunc {
 		if q.Get("period") != "" {
 			period = q.Get("period")
 		} else {
-			period = "1month"
+			period = "this_month"
+		}
+		if !ranges[period] {
+			http.Error(w, "unsupported period", http.StatusBadRequest)
+			return
 		}
 
 		if q.Get("limit") != "" {
@@ -76,6 +88,10 @@ func getLFMTaste(s service) http.HandlerFunc {
 		}
 
 		al, err := s.GenerateTaste(username, period, limit)
+		if errors.Is(err, listenbrainz.ErrUserNotFound) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

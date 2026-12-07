@@ -7,7 +7,7 @@ import (
 
 	"github.com/go-kit/kit/log"
 
-	"github.com/dewey/paste-my-taste/client/lastfm"
+	"github.com/dewey/paste-my-taste/client/listenbrainz"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
@@ -18,18 +18,18 @@ import (
 // Service provides access to the functions by the public API
 type Service interface {
 	// ServeFeed serves a feed based on the plugin and format
-	GenerateTaste(username string, period string, limit int) (string, error)
+	GenerateTaste(username string, rng string, limit int) ([]listenbrainz.TopArtist, error)
 }
 
 type service struct {
 	l                 log.Logger
 	cfg               config.Config
 	storageRepository store.StorageRepository
-	client            *lastfm.Client
+	client            *listenbrainz.Client
 }
 
 // NewService initializes a new generation service
-func NewService(l log.Logger, cfg config.Config, c *lastfm.Client, sr store.StorageRepository) *service {
+func NewService(l log.Logger, cfg config.Config, c *listenbrainz.Client, sr store.StorageRepository) *service {
 	return &service{
 		l:                 l,
 		cfg:               cfg,
@@ -47,7 +47,7 @@ var fetchDurationHistogram = prometheus.NewHistogramVec(
 		Namespace: "pmt",
 		Subsystem: "fetch",
 		Name:      "fetch_duration_seconds",
-		Help:      "Time to fetch data from Last.FM API.",
+		Help:      "Time to fetch data from the ListenBrainz API.",
 		Buckets:   []float64{5, 10, 20, 60, 120},
 	},
 	[]string{"period", "task"},
@@ -98,89 +98,74 @@ var tasteGenerateDuration = prometheus.NewHistogramVec(
 	[]string{"period"},
 )
 
-// ServeFeed returns the generated feed from the store backend
-func (s *service) GenerateTaste(username string, period string, limit int) ([]lastfm.TopArtist, error) {
+// genreCacheKey is the storage key for an artist's genre. It's prefixed because the store still holds Last.FM tags keyed by MBID.
+func genreCacheKey(mbid string) string {
+	return "lb-genre-" + mbid
+}
+
+// GenerateTaste returns the top artists of a user, with the genre of the first few artists
+func (s *service) GenerateTaste(username string, rng string, limit int) ([]listenbrainz.TopArtist, error) {
 	start := time.Now()
-	var al []lastfm.TopArtist
-	var tal []lastfm.TopArtist
-	var err error
-
-	// Last.FM doesn't have a two week parameter so we have to use another route that supports ranges
-	switch period {
-	case "2week":
-		tal, err = s.client.GetWeeklyArtistChart(username, start.AddDate(0, 0, -14).Unix(), start.Unix(), limit)
-		if err != nil {
-			s.l.Log("err", err)
-			return nil, errors.New("error getting weekly top artists from Last.FM")
+	tal, err := s.client.GetTopArtists(username, rng, limit)
+	if err != nil {
+		s.l.Log("err", err)
+		if errors.Is(err, listenbrainz.ErrUserNotFound) || errors.Is(err, listenbrainz.ErrNoStatistics) {
+			return nil, err
 		}
-	default:
-		tal, err = s.client.GetTopArtists(username, period, limit)
-		if err != nil {
-			s.l.Log("err", err)
-			return nil, errors.New("error getting top artists from Last.FM")
-		}
+		return nil, errors.New("error getting top artists from ListenBrainz")
 	}
-
-	fetchDurationHistogram.WithLabelValues(period, "get_top_artists").Observe(time.Since(start).Seconds())
+	fetchDurationHistogram.WithLabelValues(rng, "get_top_artists").Observe(time.Since(start).Seconds())
 	if len(tal) < 3 {
 		return nil, errors.New("not enough listening data available")
 	}
-	// TODO(dewey): This is a mess, needs to be cleaned up and split
-	m := make(map[string]struct{})
+
+	// We only look up genres for the top 5 artists with an MBID, from our cache if possible
+	genres := make(map[string]string)
+	var missing []string
 	for i, ta := range tal {
-		ta := ta
-
-		// We only check for the top 4 artists with a MB ID
-		var tt string
-		if i < 5 && ta.Mbid != "" {
-			// We check if we already have the artist in our cache
-			tt, err = s.storageRepository.Get(ta.Mbid)
-			cacheRequestTotalCounter.Add(1)
-			if err != nil {
-				// If we don't have it in our store we get the unique top tag for the first 4 artists
-				start = time.Now()
-
-				// We try to get the top tags by mbid, but if this doesn't work because of the Last.FM bug we fallback to the artist name:
-				// https://www.reddit.com/r/lastfm/comments/1g9suo3/api_problem/
-				tt, err := s.client.GetTopTags(ta.Mbid, ta.Name)
-				fetchDurationHistogram.WithLabelValues(period, "get_top_tags").Observe(time.Since(start).Seconds())
-				cacheMissTotalCounter.Add(1)
-				if err != nil {
-					s.l.Log("err", err)
-					continue
-				}
-				// If we don't get any top tags, we just append the artist without tags
-				if len(tt) > 1 {
-					ta.Genre = tt[0]
-					if _, ok := m[ta.Genre]; !ok {
-						al = append(al, ta)
-						m[ta.Genre] = struct{}{}
-					}
-					// We store the newly fetched information in our storage backend so we don't have to fetch it again for the next user
-					if err := s.storageRepository.Save(ta.Mbid, tt[0]); err != nil {
-						s.l.Log("msg", fmt.Sprintf("failed to save artist key: %s,", err), "backend", s.cfg.StorageBackend)
-					}
-				} else {
-					al = append(al, ta)
-				}
-
-				continue
-			}
-			cacheHitTotalCounter.Add(1)
-		} else {
-			al = append(al, ta)
+		if i >= 5 || ta.Mbid == "" {
+			continue
 		}
-
-		// If we have top tags in our storage already we add them to the artist, or else append the artist without tags
-		if tt != "" {
-			ta.Genre = tt
-			if _, ok := m[ta.Genre]; !ok {
-				al = append(al, ta)
-				m[ta.Genre] = struct{}{}
+		cacheRequestTotalCounter.Add(1)
+		if g, err := s.storageRepository.Get(genreCacheKey(ta.Mbid)); err == nil {
+			cacheHitTotalCounter.Add(1)
+			genres[ta.Mbid] = g
+			continue
+		}
+		cacheMissTotalCounter.Add(1)
+		missing = append(missing, ta.Mbid)
+	}
+	if len(missing) > 0 {
+		tagStart := time.Now()
+		fetched, err := s.client.GetGenres(missing)
+		fetchDurationHistogram.WithLabelValues(rng, "get_genres").Observe(time.Since(tagStart).Seconds())
+		if err != nil {
+			// Genres are optional, we still return the artists without them
+			s.l.Log("err", err)
+		}
+		for mbid, g := range fetched {
+			genres[mbid] = g
+			// We store the newly fetched information in our storage backend so we don't have to fetch it again for the next user
+			if err := s.storageRepository.Save(genreCacheKey(mbid), g); err != nil {
+				s.l.Log("msg", fmt.Sprintf("failed to save artist key: %s,", err), "backend", s.cfg.StorageBackend)
 			}
 		}
 	}
-	tasteGenerateDuration.WithLabelValues(period).Observe(time.Since(start).Seconds())
+
+	// Each genre is only listed once, on the first artist that has it
+	seen := make(map[string]struct{})
+	for i := range tal {
+		g := genres[tal[i].Mbid]
+		if g == "" {
+			continue
+		}
+		if _, ok := seen[g]; !ok {
+			tal[i].Genre = g
+			seen[g] = struct{}{}
+		}
+	}
+
+	tasteGenerateDuration.WithLabelValues(rng).Observe(time.Since(start).Seconds())
 	tasteGenerateOps.Inc()
-	return al, nil
+	return tal, nil
 }

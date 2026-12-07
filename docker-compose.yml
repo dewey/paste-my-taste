@@ -6,7 +6,6 @@ services:
       - "8080:8080"
     environment:
       - ENVIRONMENT=prod
-      - API_KEY=
       - STORAGE_BACKEND=persistent
       - STORAGE_PATH=/pmt-data
     volumes:

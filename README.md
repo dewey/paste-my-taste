@@ -3,22 +3,23 @@
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/dewey/paste-my-taste/LICENSE)
 
 Is a replacement for the now defunct Paste My Taste site. I build this replacement to play around with VueJS. Additionally
-to providing the same features as the old site this one also includes the links to the artists on Last.FM in a Reddit-compatible post format. Feature requests are welcome! 👨🏻‍💻
+to providing the same features as the old site this one also includes links to the artists in a Reddit-compatible post format. Feature requests are welcome! 👨🏻‍💻
+
+Since the Last.FM API started requiring a Pro subscription for the calls this needs, Paste My Taste uses [ListenBrainz](https://listenbrainz.org) instead. Listening history can be [imported from Last.FM](https://listenbrainz.org/settings/import/).
 
 **It's currently available here: [pastemytaste.site](https://pastemytaste.site)**
 
 Up until December 2022 it was available on pastemytaste[.]com but unfortunately due to an accident the domain expired.
 
-If you need a demo username try mine: [tehwey](https://www.last.fm/user/tehwey)
+If you need a demo username try [mr_monkey](https://listenbrainz.org/user/mr_monkey/).
 
 
 ## Configuration and Operation
 
 ### Environment
 
-The following environment variables are available, they all have sensible defaults and don't need to be set explicity, except the API token.
+The following environment variables are available, they all have sensible defaults and don't need to be set explicity. ListenBrainz doesn't need an API key.
 
-- `API_KEY`: The Last.FM API key
 - `ENVIRONMENT`: Environment can be `prod` or `develop`. `develop` sets the loglevel to `info` (Default: `develop`)
 - `PORT`: Port that PMT is running on (Default: `8080`)
 
@@ -44,7 +45,7 @@ there are additional options you can set.
 In the root directory of the project:
 
 ```
-npm --prefix web/ run build && PORT=9999 API_KEY=changeme go run pmt.go
+NODE_OPTIONS=--openssl-legacy-provider npm --prefix web/ run build && PORT=9999 go run pmt.go
 ```
 
 

@@ -12,7 +12,7 @@ import (
 
 	"github.com/caarlos0/env"
 	"github.com/dewey/paste-my-taste/api"
-	"github.com/dewey/paste-my-taste/client/lastfm"
+	"github.com/dewey/paste-my-taste/client/listenbrainz"
 	"github.com/dewey/paste-my-taste/config"
 	"github.com/dewey/paste-my-taste/store"
 	"github.com/go-chi/chi"
@@ -47,7 +47,7 @@ func main() {
 		Transport: t,
 	}
 
-	lfm := lastfm.New(c, cfg.APIKey)
+	lbz := listenbrainz.New(c)
 
 	storageRepo, err := store.NewStoreBackend(cfg)
 	if err != nil {
@@ -57,7 +57,7 @@ func main() {
 		l.Log("msg", fmt.Sprintf("failed to save test key: %s,", err), "backend", cfg.StorageBackend)
 	}
 
-	as := api.NewService(l, cfg, lfm, storageRepo)
+	as := api.NewService(l, cfg, lbz, storageRepo)
 
 	// TODO(dewey): Figure out if there's a better way
 	var assetPath string

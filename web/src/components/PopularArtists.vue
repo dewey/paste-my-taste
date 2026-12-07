@@ -5,13 +5,13 @@
         <div class="cf">         
           <div class="flex">
             <div class="w-100 pa3">
-              <label class="clip" for="email-address">Last.FM username</label>
-              <input class="f6 f5-l tc input-reset bn fl black-80 bg-white pa3 w-100 br2-ns" placeholder="Last.FM Username" type="text" name="username" v-model="username" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+              <label class="clip" for="username">ListenBrainz username</label>
+              <input class="f6 f5-l tc input-reset bn fl black-80 bg-white pa3 w-100 br2-ns" placeholder="ListenBrainz Username" type="text" id="username" name="username" v-model="username" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
             </div>
           </div>
           <div class="flex pa3">
             <div class="w-25 pr3">
-              <v-select v-model="period" :options="[{label: 'Overall', value: 'overall'},{label: '7 days', value: '7day'},{label: '2 weeks', value: '2week'},{label: '1 Month', value: '1month'},{label: '3 Months', value: '3month'},{label: '6 Months', value: '6month'}, {label: '12 Months', value: '12month'}]"></v-select>
+              <v-select v-model="period" :options="[{label: 'This week', value: 'this_week'},{label: 'Last week', value: 'week'},{label: 'This month', value: 'this_month'},{label: 'Last month', value: 'month'},{label: 'Last quarter', value: 'quarter'},{label: 'Last half year', value: 'half_yearly'},{label: 'This year', value: 'this_year'},{label: 'Last year', value: 'year'},{label: 'All time', value: 'all_time'}]"></v-select>
             </div> 
             <div class="w-25 pr3">
               <v-select v-model="limit" :options="[{label: '10 artists', value: '10'},{label: '15 artists', value: '15'},{label: '20 artists', value: '20'},{label: '25 artists', value: '25'}]"></v-select>
@@ -40,7 +40,7 @@
           <p>I'm into {{ popularTags }} including:
   {{ popularArtists }}
           </p>
-          <p>Check out my music taste: <a v-bind:href="'https://www.last.fm/user/' + username">https://www.last.fm/user/{{username}}</a></p>
+          <p>Check out my music taste: <a v-bind:href="'https://listenbrainz.org/user/' + username + '/'">https://listenbrainz.org/user/{{username}}/</a></p>
         </div>
     </div>
   </div>
@@ -77,13 +77,14 @@ export default {
         limit: this.limit.value
       })
         .then(popularArtists => {
+          this.error = "";
           var pal = [];
           var ptl = [];
           var outStr = "";
 
           popularArtists.forEach(element => {
             if (this.linkArtists) {
-            pal.push(`[${element.name}](${element.url})`);
+            pal.push(element.url ? `[${element.name}](${element.url})` : element.name);
             } else {
               pal.push(element.name);
             }
@@ -100,7 +101,10 @@ export default {
           this.popularArtists = outStr;
           this.popularTags = ptl.filter(val => val).join(", ");
         })
-        .catch(error => (this.error = error.response.data))
+        .catch(error => {
+          this.popularArtists = "";
+          this.error = error.response.data;
+        })
         .finally(() => {
           // Once this is done we set the loading to be over, even if we had an error
           this.loading = false;
