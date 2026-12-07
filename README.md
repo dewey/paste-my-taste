@@ -11,7 +11,7 @@ Since the Last.FM API started requiring a Pro subscription for the calls this ne
 
 Up until December 2022 it was available on pastemytaste[.]com but unfortunately due to an accident the domain expired.
 
-If you need a demo username try [mr_monkey](https://listenbrainz.org/user/mr_monkey/).
+If you need a demo username try mine: [deweynaut](https://listenbrainz.org/user/deweynaut/)
 
 
 ## Configuration and Operation
