@@ -61,8 +61,10 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      - uses: dokku/github-action@master
+      - uses: dokku/github-action@cc7dec1d2b9fed249a14ae462bc953bba436f78c # v1.10.0
         with:
           git_remote_url: ssh://dokku@${{ secrets.DOKKU_HOST }}:22/pastemytaste.site
           ssh_private_key: ${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
+          # Known host key: skips ssh-keyscan, whose extra connections trip the server's SSH rate limit.
+          ssh_host_key: ${{ secrets.DOKKU_SSH_HOST_KEY }}
           deploy_docker_image: ghcr.io/${{ github.repository }}:${{ needs.image.outputs.short-sha }}
