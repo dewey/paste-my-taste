@@ -60,11 +60,32 @@ jobs:
     concurrency:
       group: deploy-production
       cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}:${{ needs.image.outputs.short-sha }}
     steps:
-      - uses: dokku/github-action@cc7dec1d2b9fed249a14ae462bc953bba436f78c # v1.10.0
+      # Dokku fails a deploy of the image it already runs ("No changes detected"), which happens when
+      # this job is rerun. Skip the deploy then. If the check itself fails, deploy anyway.
+      - id: live
+        env:
+          SSH_KEY: ${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
+          SSH_HOST_KEY: ${{ secrets.DOKKU_SSH_HOST_KEY }}
+          DOKKU_HOST: ${{ secrets.DOKKU_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077 && printf '%s\n' "$SSH_KEY" > ~/.ssh/dokku)
+          printf '%s\n' "$SSH_HOST_KEY" > ~/.ssh/known_hosts
+          live=$(ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes "dokku@$DOKKU_HOST" \
+            git:report pastemytaste.site --git-source-image | tr -d '[:space:]') || live=
+          rm ~/.ssh/dokku
+          echo "Live image: ${live:-unknown}"
+          echo "image=$live" >> "$GITHUB_OUTPUT"
+      - if: steps.live.outputs.image == env.IMAGE
+        run: echo "::notice::$IMAGE is already live, skipping the deploy"
+      - if: steps.live.outputs.image != env.IMAGE
+        uses: dokku/github-action@cc7dec1d2b9fed249a14ae462bc953bba436f78c # v1.10.0
         with:
           git_remote_url: ssh://dokku@${{ secrets.DOKKU_HOST }}:22/pastemytaste.site
           ssh_private_key: ${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
           # Known host key: skips ssh-keyscan, whose extra connections trip the server's SSH rate limit.
           ssh_host_key: ${{ secrets.DOKKU_SSH_HOST_KEY }}
-          deploy_docker_image: ghcr.io/${{ github.repository }}:${{ needs.image.outputs.short-sha }}
+          deploy_docker_image: ${{ env.IMAGE }}
