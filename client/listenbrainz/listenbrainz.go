@@ -43,6 +43,13 @@ func (c *Client) get(path string, q url.Values, v interface{}) (int, error) {
 	}
 	req.Header.Set("User-Agent", "paste-my-taste (https://pastemytaste.site)")
 	resp, err := c.client.Do(req)
+	// A kept-alive connection that ListenBrainz already closed fails with "connection reset by peer", and Go
+	// doesn't retry once part of the request was written. These are GETs, so try once more, except after a
+	// timeout, which would only make the user wait twice as long.
+	var uerr *url.Error
+	if errors.As(err, &uerr) && !uerr.Timeout() {
+		resp, err = c.client.Do(req)
+	}
 	if err != nil {
 		return 0, err
 	}
