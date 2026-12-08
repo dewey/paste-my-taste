@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -76,6 +77,37 @@ func options(q url.Values) (period string, limit int, err error) {
 	return period, limit, nil
 }
 
+// parseUsername accepts a username or a profile link like https://listenbrainz.org/user/deweynaut/
+func parseUsername(s string) string {
+	s = strings.TrimSpace(s)
+	const prefix = "listenbrainz.org/user/"
+	if i := strings.Index(s, prefix); i >= 0 {
+		s = s[i+len(prefix):]
+		if j := strings.IndexAny(s, "/?#"); j >= 0 {
+			s = s[:j]
+		}
+		if u, err := url.PathUnescape(s); err == nil {
+			s = u
+		}
+	}
+	return s
+}
+
+// errorMessage explains a failed lookup to the person who made it
+func errorMessage(err error, username string) string {
+	switch {
+	case errors.Is(err, listenbrainz.ErrUserNotFound):
+		return fmt.Sprintf("There's no ListenBrainz user called %q. Check the spelling, or paste your profile link, like https://listenbrainz.org/user/yourname/.", username)
+	case errors.Is(err, listenbrainz.ErrNoStatistics):
+		return fmt.Sprintf("ListenBrainz hasn't calculated statistics for %s for this period yet. Try \"Last year\" or \"All time\".", username)
+	case errors.Is(err, errNotEnoughData):
+		return fmt.Sprintf("%s hasn't listened to enough artists in this period yet. Try a longer one.", username)
+	case errors.Is(err, errUnavailable):
+		return "ListenBrainz couldn't be reached right now. Please try again in a minute."
+	}
+	return err.Error()
+}
+
 // joinList joins items as "a, b and c."
 func joinList(items []string) string {
 	if len(items) < 3 {
@@ -95,7 +127,7 @@ func index(s *service) http.HandlerFunc {
 			Periods                                  any
 			Limits                                   []int
 		}{
-			Username: strings.TrimSpace(q.Get("username")),
+			Username: parseUsername(q.Get("username")),
 			Links:    q.Get("links") != "",
 			Periods:  periods,
 			Limits:   limits,
@@ -107,7 +139,7 @@ func index(s *service) http.HandlerFunc {
 		} else if data.Username != "" {
 			al, err := s.GenerateTaste(data.Username, period, limit)
 			if err != nil {
-				data.Error = err.Error()
+				data.Error = errorMessage(err, data.Username)
 			}
 			var artists, genres []string
 			for _, a := range al {

@@ -33,6 +33,7 @@
   .options label { display: flex; align-items: center; gap: .5rem; }
   .options button { flex: 1; padding: .5rem; background: rgba(0, 0, 0, .7); color: white; cursor: pointer; }
   .options button:hover { background: black; }
+  .error { background: rgba(0, 0, 0, .15); padding: .75rem 1rem; border-radius: .25rem; overflow-wrap: anywhere; }
   .result { background: white; color: black; padding: 1.25rem; overflow-wrap: anywhere; }
   .result a { color: blue; }
   footer { display: flex; gap: 1rem; padding: 8rem 0 4rem; font-size: .875rem; }
@@ -50,7 +51,7 @@
   <p>Paste My Taste generates an easily shareable list of top artists and genre information from your ListenBrainz account for a given timespan.</p>
 
   <form method="get" action="/">
-    <input class="username" name="username" value="{{.Username}}" aria-label="ListenBrainz username" placeholder="ListenBrainz Username" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <input class="username" name="username" value="{{.Username}}" aria-label="ListenBrainz username or profile link" placeholder="ListenBrainz username or profile link" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     <div class="options">
       <select name="period" aria-label="Period">
         {{range .Periods}}<option value="{{.Value}}"{{if eq .Value $.Period}} selected{{end}}>{{.Label}}</option>{{end}}
@@ -61,7 +62,7 @@
       <label><input type="checkbox" name="links" value="1"{{if .Links}} checked{{end}}> Add artist links</label>
       <button type="submit">Generate</button>
     </div>
-    {{if .Error}}<p>There was an error processing your request: {{.Error}} 😔</p>{{end}}
+    {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
   </form>
 
   {{if .Artists}}

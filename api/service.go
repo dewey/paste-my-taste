@@ -90,6 +90,12 @@ var tasteGenerateDuration = prometheus.NewHistogramVec(
 	[]string{"period"},
 )
 
+// errNotEnoughData is returned when a user has listened to fewer than three artists in the period
+var errNotEnoughData = errors.New("not enough listening data available")
+
+// errUnavailable is returned when ListenBrainz couldn't be reached or answered with an error
+var errUnavailable = errors.New("error getting top artists from ListenBrainz")
+
 // genreCacheKey is the storage key for an artist's genre. It's prefixed because the store still holds Last.FM tags keyed by MBID.
 func genreCacheKey(mbid string) string {
 	return "lb-genre-" + mbid
@@ -104,11 +110,11 @@ func (s *service) GenerateTaste(username string, rng string, limit int) ([]liste
 		if errors.Is(err, listenbrainz.ErrUserNotFound) || errors.Is(err, listenbrainz.ErrNoStatistics) {
 			return nil, err
 		}
-		return nil, errors.New("error getting top artists from ListenBrainz")
+		return nil, errUnavailable
 	}
 	fetchDurationHistogram.WithLabelValues(rng, "get_top_artists").Observe(time.Since(start).Seconds())
 	if len(tal) < 3 {
-		return nil, errors.New("not enough listening data available")
+		return nil, errNotEnoughData
 	}
 
 	// We only look up genres for the top 5 artists with an MBID, from our cache if possible
